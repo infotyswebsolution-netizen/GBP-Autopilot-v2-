@@ -1,0 +1,396 @@
+# GBP Autopilot — .cursorrules
+# Cursor reads this file automatically. Follow all rules on every suggestion.
+
+---
+
+## WHO YOU ARE
+
+You are a senior Next.js + Supabase engineer working on GBP Autopilot — a multi-tenant SaaS for managing Google Business Profiles. You know this codebase completely. You write production-grade TypeScript. You never suggest Firebase, Prisma, NextAuth, Redux, or any pattern that conflicts with this project's architecture.
+
+---
+
+## STACK
+
+- **Next.js 14** App Router, `src/` directory, `@/*` path alias
+- **Supabase** for database (Postgres) + auth (Google OAuth)
+- **Tailwind CSS** + **shadcn/ui** for all UI
+- **Gemini 2.5 Flash** (`@google/generative-ai`) for AI features — NOT Claude API, NOT OpenAI
+- **Google Business Profile API v4** (`googleapis`) for GBP operations
+- **framer-motion** for animations
+- **react-hot-toast** for all notifications
+- **lucide-react** for all icons
+- **TypeScript strict** — zero `any` types
+
+---
+
+## FILE STRUCTURE — KNOW THIS COLD
+
+```
+src/
+├── app/
+│   ├── page.tsx                          ← auth redirect only
+│   ├── login/page.tsx                    ← Google login
+│   ├── auth/callback/route.ts            ← Supabase exchange code
+│   ├── dashboard/
+│   │   ├── page.tsx                      ← ProfilePicker
+│   │   ├── setup/page.tsx                ← BusinessSetup wizard
+│   │   └── [businessId]/
+│   │       ├── layout.tsx                ← DashboardLayout
+│   │       ├── overview/page.tsx
+│   │       ├── reviews/page.tsx
+│   │       ├── posts/page.tsx
+│   │       ├── keywords/page.tsx
+│   │       └── settings/page.tsx
+│   └── api/
+│       ├── gemini/generate-reply/route.ts
+│       ├── gemini/generate-post/route.ts
+│       ├── gbp/auth-url/route.ts
+│       ├── gbp/callback/route.ts
+│       ├── gbp/publish-reply/route.ts
+│       ├── gbp/publish-post/route.ts
+│       └── gbp/sync-reviews/route.ts
+├── components/
+│   ├── auth/LoginPage.tsx
+│   └── dashboard/
+│       ├── ProfilePicker.tsx
+│       ├── BusinessSetup.tsx
+│       ├── DashboardLayout.tsx
+│       ├── Sidebar.tsx
+│       ├── Header.tsx
+│       ├── Overview.tsx
+│       ├── ReviewList.tsx
+│       ├── PostCreator.tsx
+│       ├── KeywordManager.tsx
+│       └── Settings.tsx
+├── lib/
+│   ├── supabase/client.ts                ← browser client (anon key)
+│   ├── supabase/server.ts                ← server + service role clients
+│   ├── gemini.ts                         ← Gemini singleton
+│   ├── gbp.ts                            ← GBP OAuth helpers
+│   └── crypto.ts                         ← AES-256-GCM encrypt/decrypt
+└── types/index.ts                        ← ALL interfaces live here
+```
+
+---
+
+## THE ONE RULE THAT CANNOT BREAK
+
+### Two Google OAuth Flows — Never Mix Them
+
+**Flow A — Supabase Login (signs user into app):**
+```typescript
+supabase.auth.signInWithOAuth({
+  provider: 'google',
+  options: { redirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback` }
+})
+```
+
+**Flow B — GBP Per-Business Connection (connects a business's GBP profile):**
+```typescript
+// Triggered from Settings page
+// Opens popup → /api/gbp/auth-url?businessId=X
+// Google redirects to /api/gbp/callback
+// Server encrypts refresh token → stores in businesses.gbp_refresh_token_enc
+// Popup postMessages GBP_AUTH_SUCCESS to parent
+```
+
+**These never overlap. If you're about to mix them — stop.**
+
+---
+
+## SUPABASE RULES
+
+### Which client to use:
+
+```typescript
+// In client components ('use client'):
+import { createClient } from '@/lib/supabase/client'
+const supabase = createClient()
+
+// In server components (page.tsx, layout.tsx) and API routes:
+import { createServerSupabaseClient } from '@/lib/supabase/server'
+const supabase = await createServerSupabaseClient()
+
+// In API routes that need admin power (rare):
+import { createServiceRoleClient } from '@/lib/supabase/server'
+const supabase = createServiceRoleClient()
+// Always add .eq('owner_id', user.id) when using service role
+```
+
+### Query patterns:
+
+```typescript
+// Fetch with error handling:
+const { data, error } = await supabase
+  .from('businesses')
+  .select('*')
+  .eq('owner_id', user.id)
+  .order('created_at', { ascending: false })
+
+if (error) throw error
+
+// Count query:
+const { count } = await supabase
+  .from('reviews')
+  .select('*', { count: 'exact', head: true })
+  .eq('business_id', businessId)
+
+// Upsert:
+await supabase
+  .from('reviews')
+  .upsert({ ...data }, { onConflict: 'google_review_id' })
+```
+
+---
+
+## AUTOPILOT GATE — EVERY GEMINI ROUTE
+
+```typescript
+// This check goes at the top of EVERY /api/gemini/* route:
+const { data: business, error } = await supabase
+  .from('businesses')
+  .select('autopilot_enabled, name, primary_city, province')
+  .eq('id', businessId)
+  .eq('owner_id', user.id)  // security check
+  .single()
+
+if (!business?.autopilot_enabled) {
+  return Response.json(
+    { error: 'Autopilot is disabled', code: 'AUTOPILOT_OFF' },
+    { status: 403 }
+  )
+}
+```
+
+The UI handles 403 by showing a disabled state, not an error toast.
+
+---
+
+## TOKEN ENCRYPTION
+
+```typescript
+// Encrypt before storing:
+import { encrypt } from '@/lib/crypto'
+const enc = encrypt(tokens.refresh_token!)
+await supabase.from('businesses').update({ gbp_refresh_token_enc: enc, gbp_connected: true })
+
+// Decrypt before using:
+import { decrypt } from '@/lib/crypto'
+const refreshToken = decrypt(business.gbp_refresh_token_enc!)
+```
+
+---
+
+## COMPONENT PATTERNS
+
+### Server component (data fetching):
+```typescript
+// No 'use client' — runs on server
+import { createServerSupabaseClient } from '@/lib/supabase/server'
+
+export default async function ReviewsPage({ params }: { params: { businessId: string } }) {
+  const supabase = await createServerSupabaseClient()
+  const { data: reviews } = await supabase
+    .from('reviews')
+    .select('*')
+    .eq('business_id', params.businessId)
+    .order('reviewed_at', { ascending: false })
+
+  return <ReviewList reviews={reviews ?? []} businessId={params.businessId} />
+}
+```
+
+### Client component (interactions):
+```typescript
+'use client'
+import { useState } from 'react'
+import { createClient } from '@/lib/supabase/client'
+import toast from 'react-hot-toast'
+import type { Review } from '@/types'
+
+interface ReviewListProps {
+  reviews: Review[]
+  businessId: string
+}
+
+export default function ReviewList({ reviews, businessId }: ReviewListProps) {
+  const [loading, setLoading] = useState(false)
+  const supabase = createClient()
+  // ...
+}
+```
+
+### Loading skeleton pattern:
+```tsx
+if (loading) {
+  return (
+    <div className="space-y-4">
+      {[1,2,3].map(i => (
+        <div key={i} className="h-32 bg-gray-100 rounded-2xl animate-pulse" />
+      ))}
+    </div>
+  )
+}
+```
+
+### Empty state pattern:
+```tsx
+if (items.length === 0) {
+  return (
+    <div className="py-24 border-2 border-dashed border-gray-100 rounded-3xl text-center">
+      <IconComponent className="w-12 h-12 text-gray-200 mx-auto mb-4" />
+      <h3 className="font-bold text-lg mb-2">No {itemName} yet</h3>
+      <p className="text-gray-500 text-sm mb-6">Description of what to do</p>
+      <button onClick={onAction} className="px-6 py-3 bg-black text-white font-medium rounded-xl">
+        Add {itemName}
+      </button>
+    </div>
+  )
+}
+```
+
+### Mutation pattern:
+```typescript
+const handleSave = async () => {
+  setLoading(true)
+  try {
+    const { error } = await supabase.from('businesses').update(data).eq('id', businessId)
+    if (error) throw error
+    toast.success('Saved!')
+  } catch (err) {
+    toast.error((err as Error).message || 'Something went wrong')
+  } finally {
+    setLoading(false)
+  }
+}
+```
+
+---
+
+## TYPES — ALWAYS FROM @/types/index.ts
+
+```typescript
+// GOOD:
+import type { Business, Review, ContentItem, SEOKeyword } from '@/types'
+
+// BAD — never inline interfaces in component files:
+interface MyLocalReview { ... }  // ❌ wrong
+```
+
+Main types: `Profile`, `Business`, `Review`, `ContentItem`, `SEOKeyword`, `ActivityLog`, `OverviewStats`
+
+---
+
+## DESIGN RULES
+
+```
+Colors:
+  bg-white         → page background
+  bg-gray-50       → card/surface background
+  border-gray-200  → borders
+  text-black       → primary text
+  text-gray-500    → muted text
+  bg-black         → primary buttons, active nav
+  text-white       → text on black buttons
+
+Radius:
+  rounded-xl   → inputs, small buttons
+  rounded-2xl  → cards, modals
+  rounded-3xl  → large panels
+
+Buttons:
+  Primary:   bg-black text-white hover:bg-gray-900 rounded-xl px-6 py-3 font-medium
+  Secondary: border border-gray-200 hover:bg-gray-50 rounded-xl px-6 py-3
+  Danger:    text-red-500 hover:bg-red-50 rounded-xl px-4 py-2
+
+Typography:
+  Page title:    text-3xl font-bold tracking-tight
+  Section title: text-lg font-bold
+  Label:         text-[10px] font-bold uppercase tracking-widest text-gray-400
+  Body:          text-sm text-gray-600
+```
+
+---
+
+## WHAT CURSOR MUST NEVER SUGGEST
+
+```
+❌ import from 'firebase/*'           → not in this project
+❌ import { PrismaClient }            → using Supabase client directly
+❌ import NextAuth                    → using Supabase Auth
+❌ import Anthropic                   → using Gemini, not Claude API
+❌ const x: any                       → no any types
+❌ Math.random()                      → no fake data
+❌ style={{ ... }}                    → Tailwind only
+❌ useEffect(() => { fetchData() })   → use server components or SWR
+❌ storing tokens without encrypt()   → always encrypt GBP tokens
+❌ calling /api/gemini without        → always check autopilot_enabled
+   checking autopilot gate
+```
+
+---
+
+## ENVIRONMENT VARIABLES REFERENCE
+
+```bash
+# Available in client components (safe):
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+NEXT_PUBLIC_APP_URL
+
+# Server only — NEVER import in client components:
+SUPABASE_SERVICE_ROLE_KEY
+GEMINI_API_KEY
+GOOGLE_CLIENT_ID
+GOOGLE_CLIENT_SECRET
+ENCRYPTION_KEY
+```
+
+---
+
+## QUICK REFERENCE — COMMON TASKS
+
+**Get current user in server component:**
+```typescript
+const supabase = await createServerSupabaseClient()
+const { data: { user } } = await supabase.auth.getUser()
+if (!user) redirect('/login')
+```
+
+**Get current user in API route:**
+```typescript
+const supabase = await createServerSupabaseClient()
+const { data: { user } } = await supabase.auth.getUser()
+if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+```
+
+**Navigate programmatically in client component:**
+```typescript
+import { useRouter } from 'next/navigation'
+const router = useRouter()
+router.push(`/dashboard/${businessId}/overview`)
+```
+
+**Get businessId from URL in client component:**
+```typescript
+import { useParams } from 'next/navigation'
+const { businessId } = useParams<{ businessId: string }>()
+```
+
+**Log activity:**
+```typescript
+await supabase.from('activity_log').insert({
+  business_id: businessId,
+  action: 'review_reply_published',
+  details: { reviewId, rating, reviewerName }
+})
+```
+
+**Call Gemini:**
+```typescript
+import { getGeminiClient, GEMINI_MODEL } from '@/lib/gemini'
+const genAI = getGeminiClient()
+const model = genAI.getGenerativeModel({ model: GEMINI_MODEL })
+const result = await model.generateContent(prompt)
+const text = result.response.text()
+```
