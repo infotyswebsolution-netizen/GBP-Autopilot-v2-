@@ -1,6 +1,8 @@
 import { createServerSupabaseClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { createOAuth2Client } from '@/lib/gbp'
 import { decrypt } from '@/lib/crypto'
+import { ensureGBPLocationIds } from '@/lib/gbp-business'
+import { gbpReviewsParent } from '@/lib/gbp-location'
 import { NextResponse } from 'next/server'
 
 export async function POST(request: Request) {
@@ -55,51 +57,49 @@ export async function POST(request: Request) {
   }
 
   try {
+    const location = await ensureGBPLocationIds(serviceSupabase, businessId, business)
     const refreshToken = decrypt(business.gbp_refresh_token_enc)
     const oauth2Client = createOAuth2Client()
     oauth2Client.setCredentials({ refresh_token: refreshToken })
     const { token: accessToken } = await oauth2Client.getAccessToken()
 
-    if (business.gbp_account_id && business.gbp_location_id) {
-      const parent = `accounts/${business.gbp_account_id}/locations/${business.gbp_location_id}`
-      const res = await fetch(
-        `https://mybusiness.googleapis.com/v4/${parent}/localPosts`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            languageCode: 'en-US',
-            summary: body,
-            callToAction: ctaType ? { actionType: ctaType.toUpperCase().replace(' ', '_') } : undefined,
-            topicType: 'STANDARD',
-          }),
-        }
-      )
-      if (!res.ok) {
-        const err = await res.text()
-        throw new Error(`GBP API error: ${err}`)
-      }
-      const gbpData = await res.json()
-
-      await Promise.all([
-        serviceSupabase
-          .from('content_items')
-          .update({
-            status: 'published',
-            published_at: new Date().toISOString(),
-            external_id: gbpData.name ?? null,
-          })
-          .eq('id', contentItem.id),
-        serviceSupabase.from('activity_log').insert({
-          business_id: businessId,
-          action: 'post_published',
-          details: { content_item_id: contentItem.id },
-        }),
-      ])
+    const parent = gbpReviewsParent(location.accountId, location.locationId)
+    const res = await fetch(`https://mybusiness.googleapis.com/v4/${parent}/localPosts`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        languageCode: 'en-US',
+        summary: body,
+        callToAction: ctaType
+          ? { actionType: ctaType.toUpperCase().replace(' ', '_') }
+          : undefined,
+        topicType: 'STANDARD',
+      }),
+    })
+    if (!res.ok) {
+      const err = await res.text()
+      throw new Error(`GBP API error: ${err}`)
     }
+    const gbpData = await res.json()
+
+    await Promise.all([
+      serviceSupabase
+        .from('content_items')
+        .update({
+          status: 'published',
+          published_at: new Date().toISOString(),
+          external_id: gbpData.name ?? null,
+        })
+        .eq('id', contentItem.id),
+      serviceSupabase.from('activity_log').insert({
+        business_id: businessId,
+        action: 'post_published',
+        details: { content_item_id: contentItem.id },
+      }),
+    ])
 
     return NextResponse.json({ success: true, contentItemId: contentItem.id })
   } catch (error) {

@@ -25,3 +25,6 @@ export async function getGBPAccessToken(refreshToken: string): Promise<string> {
   if (!token) throw new Error('Could not obtain access token')
   return token
 }
+
+export { resolveGBPLocation, gbpReviewsParent } from '@/lib/gbp-location'
+export type { GBPLocationRef } from '@/lib/gbp-location'

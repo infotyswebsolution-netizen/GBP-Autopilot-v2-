@@ -5,8 +5,13 @@ const IV_LENGTH = 12
 const AUTH_TAG_LENGTH = 16
 
 function getKey(): Buffer {
-  const hex = process.env.ENCRYPTION_KEY
+  const hex = process.env.ENCRYPTION_KEY?.trim()
   if (!hex) throw new Error('ENCRYPTION_KEY is not set')
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error(
+      'ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes). Generate with: openssl rand -hex 32'
+    )
+  }
   return Buffer.from(hex, 'hex')
 }
 
