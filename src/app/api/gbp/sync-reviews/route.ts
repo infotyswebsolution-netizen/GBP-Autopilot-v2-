@@ -1,6 +1,7 @@
 import { createServerSupabaseClient, createServiceRoleClient } from '@/lib/supabase/server'
-import { createOAuth2Client } from '@/lib/gbp'
+import { createOAuth2Client, getGBPAccessToken } from '@/lib/gbp'
 import { decrypt } from '@/lib/crypto'
+import { resolveGBPLocation } from '@/lib/gbp-location'
 import { NextResponse } from 'next/server'
 
 interface GBPReview {
@@ -33,20 +34,27 @@ export async function POST(request: Request) {
   if (!business) return NextResponse.json({ error: 'Business not found' }, { status: 404 })
   if (!business.gbp_refresh_token_enc) return NextResponse.json({ error: 'GBP not connected' }, { status: 400 })
 
-  if (!business.gbp_account_id || !business.gbp_location_id) {
-    return NextResponse.json(
-      { error: 'Enter your GBP Account ID and Location ID in Settings and save first.' },
-      { status: 400 }
-    )
-  }
-
   try {
     const refreshToken = decrypt(business.gbp_refresh_token_enc)
-    const oauth2Client = createOAuth2Client()
-    oauth2Client.setCredentials({ refresh_token: refreshToken })
-    const { token: accessToken } = await oauth2Client.getAccessToken()
+    const accessToken = await getGBPAccessToken(refreshToken)
+    const serviceSupabase = createServiceRoleClient()
 
-    const parent = `accounts/${business.gbp_account_id}/locations/${business.gbp_location_id}`
+    // Auto-resolve account/location if not already saved
+    let accountId = business.gbp_account_id
+    let locationId = business.gbp_location_id
+
+    if (!accountId || !locationId) {
+      const location = await resolveGBPLocation(accessToken)
+      accountId = location.accountId
+      locationId = location.locationId
+      await serviceSupabase.from('businesses').update({
+        gbp_account_id: accountId,
+        gbp_location_id: locationId,
+        gbp_location_name: location.locationName,
+      }).eq('id', businessId)
+    }
+
+    const parent = `accounts/${accountId}/locations/${locationId}`
 
     let res = await fetch(
       `https://mybusinessreviews.googleapis.com/v1/${parent}/reviews?pageSize=50`,
@@ -66,7 +74,6 @@ export async function POST(request: Request) {
 
     const data = await res.json()
     const reviews: GBPReview[] = data.reviews ?? []
-    const serviceSupabase = createServiceRoleClient()
     let count = 0
 
     for (const review of reviews) {

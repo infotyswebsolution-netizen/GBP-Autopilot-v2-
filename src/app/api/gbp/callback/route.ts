@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@/lib/supabase/server'
-import { createOAuth2Client } from '@/lib/gbp'
+import { createOAuth2Client, getGBPAccessToken } from '@/lib/gbp'
 import { encrypt } from '@/lib/crypto'
+import { resolveGBPLocation } from '@/lib/gbp-location'
 
 const successHtml = `<!DOCTYPE html>
 <html>
@@ -26,7 +27,7 @@ function errorHtml(msg: string): string {
 <body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#fff;">
 <div style="text-align:center;">
   <h2 style="font-weight:700;color:#ef4444;margin-bottom:8px;">Connection Failed</h2>
-  <p style="color:#6b7280;">${msg}</p>
+  <p style="color:#6b7280;max-width:400px;">${msg}</p>
 </div>
 </body>
 </html>`
@@ -49,12 +50,16 @@ export async function GET(request: Request) {
 
     if (!tokens.refresh_token) {
       return new Response(
-        errorHtml('No refresh token received. Try revoking app access at myaccount.google.com/permissions and reconnecting.'),
+        errorHtml('No refresh token received. Revoke app access at myaccount.google.com/permissions and try again.'),
         { headers: HTML_HEADERS }
       )
     }
 
     const encryptedToken = encrypt(tokens.refresh_token)
+
+    // Auto-resolve account + location using legacy v4 API
+    const accessToken = await getGBPAccessToken(tokens.refresh_token)
+    const location = await resolveGBPLocation(accessToken)
 
     const supabase = createServiceRoleClient()
     const { error } = await supabase
@@ -62,6 +67,9 @@ export async function GET(request: Request) {
       .update({
         gbp_refresh_token_enc: encryptedToken,
         gbp_connected: true,
+        gbp_account_id: location.accountId,
+        gbp_location_id: location.locationId,
+        gbp_location_name: location.locationName,
       })
       .eq('id', businessId)
 
@@ -70,8 +78,7 @@ export async function GET(request: Request) {
     return new Response(successHtml, { headers: HTML_HEADERS })
   } catch (error) {
     console.error('GBP callback error:', error)
-    return new Response(errorHtml('Authentication failed. Please try again.'), {
-      headers: HTML_HEADERS,
-    })
+    const msg = error instanceof Error ? error.message : 'Authentication failed. Please try again.'
+    return new Response(errorHtml(msg), { headers: HTML_HEADERS })
   }
 }
