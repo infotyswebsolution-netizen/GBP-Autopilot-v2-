@@ -1,6 +1,8 @@
 import { createServerSupabaseClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { createOAuth2Client } from '@/lib/gbp'
 import { decrypt } from '@/lib/crypto'
+import { ensureGBPLocationIds } from '@/lib/gbp-business'
+import { gbpReviewsParent } from '@/lib/gbp-location'
 import { NextResponse } from 'next/server'
 
 export async function POST(request: Request) {
@@ -38,31 +40,31 @@ export async function POST(request: Request) {
   if (!review) return NextResponse.json({ error: 'Review not found' }, { status: 404 })
 
   try {
+    const serviceSupabase = createServiceRoleClient()
+    const location = await ensureGBPLocationIds(serviceSupabase, businessId, business)
     const refreshToken = decrypt(business.gbp_refresh_token_enc)
     const oauth2Client = createOAuth2Client()
     oauth2Client.setCredentials({ refresh_token: refreshToken })
     const { token: accessToken } = await oauth2Client.getAccessToken()
 
-    if (business.gbp_account_id && business.gbp_location_id) {
-      const name = `accounts/${business.gbp_account_id}/locations/${business.gbp_location_id}/reviews/${review.google_review_id}`
-      const res = await fetch(
-        `https://mybusinessreviews.googleapis.com/v1/${name}/reply`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ comment: replyText }),
-        }
-      )
-      if (!res.ok) {
-        const err = await res.text()
-        throw new Error(`GBP API error: ${err}`)
-      }
+    const name = `${gbpReviewsParent(location.accountId, location.locationId)}/reviews/${review.google_review_id}`
+    let res = await fetch(`https://mybusinessreviews.googleapis.com/v1/${name}/reply`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comment: replyText }),
+    })
+    if (res.status === 403 || res.status === 404) {
+      res = await fetch(`https://mybusiness.googleapis.com/v4/${name}/reply`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comment: replyText }),
+      })
+    }
+    if (!res.ok) {
+      const err = await res.text()
+      throw new Error(`GBP API error: ${err}`)
     }
 
-    const serviceSupabase = createServiceRoleClient()
     await Promise.all([
       serviceSupabase
         .from('reviews')

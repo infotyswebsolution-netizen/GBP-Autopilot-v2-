@@ -1,6 +1,8 @@
 import { createServerSupabaseClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { createOAuth2Client } from '@/lib/gbp'
 import { decrypt } from '@/lib/crypto'
+import { ensureGBPLocationIds } from '@/lib/gbp-business'
+import { gbpReviewsParent } from '@/lib/gbp-location'
 import { NextResponse } from 'next/server'
 
 interface GBPReview {
@@ -42,23 +44,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'GBP not connected' }, { status: 400 })
   }
 
-  if (!business.gbp_account_id || !business.gbp_location_id) {
-    return NextResponse.json({ error: 'GBP location not configured' }, { status: 400 })
-  }
-
   try {
+    const serviceSupabase = createServiceRoleClient()
+    const location = await ensureGBPLocationIds(serviceSupabase, businessId, business)
+
     const refreshToken = decrypt(business.gbp_refresh_token_enc)
     const oauth2Client = createOAuth2Client()
     oauth2Client.setCredentials({ refresh_token: refreshToken })
     const { token: accessToken } = await oauth2Client.getAccessToken()
 
-    const parent = `accounts/${business.gbp_account_id}/locations/${business.gbp_location_id}`
-    const res = await fetch(
+    const parent = gbpReviewsParent(location.accountId, location.locationId)
+
+    // Try v1 reviews API first, fall back to legacy mybusiness API
+    let res = await fetch(
       `https://mybusinessreviews.googleapis.com/v1/${parent}/reviews?pageSize=50`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
+      { headers: { Authorization: `Bearer ${accessToken}` } }
     )
+    if (res.status === 403 || res.status === 404) {
+      res = await fetch(
+        `https://mybusiness.googleapis.com/v4/${parent}/reviews?pageSize=50`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      )
+    }
 
     if (!res.ok) {
       const err = await res.text()
@@ -68,7 +75,6 @@ export async function POST(request: Request) {
     const data = await res.json()
     const reviews: GBPReview[] = data.reviews ?? []
 
-    const serviceSupabase = createServiceRoleClient()
     let count = 0
 
     for (const review of reviews) {
