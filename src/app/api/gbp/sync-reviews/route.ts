@@ -1,8 +1,6 @@
 import { createServerSupabaseClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { createOAuth2Client } from '@/lib/gbp'
 import { decrypt } from '@/lib/crypto'
-import { ensureGBPLocationIds } from '@/lib/gbp-business'
-import { gbpReviewsParent } from '@/lib/gbp-location'
 import { NextResponse } from 'next/server'
 
 interface GBPReview {
@@ -15,18 +13,12 @@ interface GBPReview {
 }
 
 const STAR_MAP: Record<string, number> = {
-  ONE: 1,
-  TWO: 2,
-  THREE: 3,
-  FOUR: 4,
-  FIVE: 5,
+  ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5,
 }
 
 export async function POST(request: Request) {
   const supabase = await createServerSupabaseClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { businessId } = await request.json()
@@ -39,23 +31,23 @@ export async function POST(request: Request) {
     .single()
 
   if (!business) return NextResponse.json({ error: 'Business not found' }, { status: 404 })
+  if (!business.gbp_refresh_token_enc) return NextResponse.json({ error: 'GBP not connected' }, { status: 400 })
 
-  if (!business.gbp_refresh_token_enc) {
-    return NextResponse.json({ error: 'GBP not connected' }, { status: 400 })
+  if (!business.gbp_account_id || !business.gbp_location_id) {
+    return NextResponse.json(
+      { error: 'Enter your GBP Account ID and Location ID in Settings and save first.' },
+      { status: 400 }
+    )
   }
 
   try {
-    const serviceSupabase = createServiceRoleClient()
-    const location = await ensureGBPLocationIds(serviceSupabase, businessId, business)
-
     const refreshToken = decrypt(business.gbp_refresh_token_enc)
     const oauth2Client = createOAuth2Client()
     oauth2Client.setCredentials({ refresh_token: refreshToken })
     const { token: accessToken } = await oauth2Client.getAccessToken()
 
-    const parent = gbpReviewsParent(location.accountId, location.locationId)
+    const parent = `accounts/${business.gbp_account_id}/locations/${business.gbp_location_id}`
 
-    // Try v1 reviews API first, fall back to legacy mybusiness API
     let res = await fetch(
       `https://mybusinessreviews.googleapis.com/v1/${parent}/reviews?pageSize=50`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -74,7 +66,7 @@ export async function POST(request: Request) {
 
     const data = await res.json()
     const reviews: GBPReview[] = data.reviews ?? []
-
+    const serviceSupabase = createServiceRoleClient()
     let count = 0
 
     for (const review of reviews) {
