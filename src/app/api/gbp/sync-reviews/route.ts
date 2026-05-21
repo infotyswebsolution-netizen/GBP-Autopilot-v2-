@@ -104,7 +104,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ success: true, count })
   } catch (error) {
-    console.error('sync-reviews error:', error)
-    return NextResponse.json({ error: 'Failed to sync reviews' }, { status: 500 })
+    const msg = error instanceof Error ? error.message : String(error)
+    console.error('sync-reviews error:', msg)
+    return NextResponse.json({ error: msg }, { status: 500 })
   }
 }
