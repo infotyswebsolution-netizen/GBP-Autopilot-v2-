@@ -16,6 +16,8 @@ export default function Settings({ business }: { business: Business }) {
     website_url: business.website_url ?? '',
     autopilot_enabled: business.autopilot_enabled,
     risk_mode: business.risk_mode,
+    gbp_account_id: business.gbp_account_id ?? '',
+    gbp_location_id: business.gbp_location_id ?? '',
   })
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
@@ -31,6 +33,8 @@ export default function Settings({ business }: { business: Business }) {
           website_url: formData.website_url || null,
           autopilot_enabled: formData.autopilot_enabled,
           risk_mode: formData.risk_mode,
+          gbp_account_id: formData.gbp_account_id || null,
+          gbp_location_id: formData.gbp_location_id || null,
         })
         .eq('id', business.id)
 
@@ -89,7 +93,11 @@ export default function Settings({ business }: { business: Business }) {
         body: JSON.stringify({ businessId: business.id }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error ?? 'Sync failed')
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === 'string' ? data.error : 'Sync failed'
+        )
+      }
       toast.success(`Synced ${data.count ?? 0} reviews`)
       router.refresh()
     } catch (err) {
@@ -147,7 +155,9 @@ export default function Settings({ business }: { business: Business }) {
                     <div>
                       <p className="font-bold text-green-900">Account Linked</p>
                       <p className="text-xs text-green-700">
-                        Autopilot has access to manage your business profile.
+                        {business.gbp_location_name
+                          ? `Location: ${business.gbp_location_name}`
+                          : 'Autopilot has access to manage your business profile.'}
                       </p>
                     </div>
                   </div>
@@ -167,6 +177,31 @@ export default function Settings({ business }: { business: Business }) {
                   <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
                   {syncing ? 'Syncing...' : 'Sync Reviews Now'}
                 </button>
+
+                <div className="pt-2 space-y-3">
+                  <p className="text-xs font-bold uppercase tracking-widest text-gray-400">GBP Location IDs</p>
+                  <p className="text-xs text-gray-400">Find these in your Google Business Profile URL: business.google.com/dashboard/l/<strong>LOCATION_ID</strong></p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Account ID</label>
+                      <input
+                        value={formData.gbp_account_id}
+                        onChange={(e) => setFormData({ ...formData, gbp_account_id: e.target.value })}
+                        placeholder="e.g. 123456789"
+                        className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-black transition-all text-sm font-medium"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Location ID</label>
+                      <input
+                        value={formData.gbp_location_id}
+                        onChange={(e) => setFormData({ ...formData, gbp_location_id: e.target.value })}
+                        placeholder="e.g. 987654321"
+                        className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-black transition-all text-sm font-medium"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="text-center p-10 border-2 border-dashed border-gray-100 rounded-3xl">

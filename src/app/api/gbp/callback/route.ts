@@ -49,7 +49,7 @@ export async function GET(request: Request) {
 
     if (!tokens.refresh_token) {
       return new Response(
-        errorHtml('No refresh token received. Try revoking app access and reconnecting.'),
+        errorHtml('No refresh token received. Try revoking app access at myaccount.google.com/permissions and reconnecting.'),
         { headers: HTML_HEADERS }
       )
     }
