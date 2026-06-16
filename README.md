@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS for managing Google Business Profiles. SEO-focused automation for local contractors.
 
-**Stack:** Next.js 16 · Supabase · Vercel · Gemini 2.5 Flash · Google Business Profile API
+**Stack:** Next.js 16 · Supabase · Vercel · NVIDIA Nemotron 3 Ultra · Google Business Profile API
 
 ---
 
@@ -34,9 +34,9 @@ cp .env.local.example .env.local
    - `https://yourdomain.com/api/gbp/callback` (prod)
 4. Copy Client ID and Secret to `.env.local`
 
-### 4. Gemini
+### 4. NVIDIA AI
 
-Get a free API key at [aistudio.google.com](https://aistudio.google.com)
+Get an API key at [build.nvidia.com](https://build.nvidia.com) and save it as `NVIDIA_API_KEY`.
 
 ### 5. Encryption key
 
@@ -61,7 +61,7 @@ Two separate Google OAuth flows — never mixed:
 - **Flow A (App login):** `supabase.auth.signInWithOAuth` → `/auth/callback` → session
 - **Flow B (GBP per-business):** popup → `/api/gbp/auth-url` → Google → `/api/gbp/callback` → encrypted token in DB
 
-All Gemini calls require `autopilot_enabled = true` on the business row (403 `AUTOPILOT_OFF` otherwise).
+All AI generation calls require `autopilot_enabled = true` on the business row (403 `AUTOPILOT_OFF` otherwise).
 
 GBP refresh tokens are encrypted with AES-256-GCM before storage. Never logged, never sent to the client.
 

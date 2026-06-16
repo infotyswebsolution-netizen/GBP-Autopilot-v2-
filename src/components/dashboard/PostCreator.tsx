@@ -41,7 +41,7 @@ export default function PostCreator({ business, initialDrafts }: PostCreatorProp
   const generatePost = async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/gemini/generate-post', {
+      const res = await fetch('/api/ai/generate-post', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -53,8 +53,12 @@ export default function PostCreator({ business, initialDrafts }: PostCreatorProp
       })
       const data = await res.json()
       if (!res.ok) {
+        if (data.code === 'AI_NOT_CONFIGURED') {
+          toast.error(data.error ?? 'Add NVIDIA_API_KEY in Vercel and redeploy.')
+          return
+        }
         if (data.error === 'AUTOPILOT_OFF') {
-          toast.error('Autopilot is off. Enable it in Settings.')
+          toast.error('Autopilot is off. Enable it in Settings for AI drafts.')
           return
         }
         throw new Error(data.error ?? 'Failed to generate post')

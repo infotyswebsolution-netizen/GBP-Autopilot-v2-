@@ -226,7 +226,7 @@ export default function Settings({ business }: { business: Business }) {
             <div>
               <h2 className="font-bold text-lg leading-none mb-2">Automation Preferences</h2>
               <p className="text-xs text-gray-400 font-medium">
-                Control how Gemini AI interacts with your profile.
+                Control how NVIDIA AI interacts with your profile.
               </p>
             </div>
             <div
@@ -242,7 +242,7 @@ export default function Settings({ business }: { business: Business }) {
               <div className="space-y-1">
                 <p className="font-bold text-black">Autopilot Status</p>
                 <p className="text-xs text-gray-400">
-                  When enabled, the system syncs data and drafts content on schedule.
+                  When enabled, AI can draft review replies and posts (requires NVIDIA API key).
                 </p>
               </div>
               <button

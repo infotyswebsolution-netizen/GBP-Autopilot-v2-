@@ -7,7 +7,7 @@
 
 **App:** GBP Autopilot — multi-tenant SaaS for managing Google Business Profiles
 **Owner:** Nik (solo developer, Brantford Ontario Canada)
-**Stack:** Next.js 14 App Router · Supabase · Vercel · Gemini 2.5 Flash · Google Business Profile API
+**Stack:** Next.js 16 App Router · Supabase · Vercel · NVIDIA Nemotron 3 Ultra · Google Business Profile API
 **Repo:** gbp-autopilot
 **Live URL:** Set in NEXT_PUBLIC_APP_URL env var
 
@@ -16,10 +16,10 @@
 ## STACK — NON-NEGOTIABLE
 
 ```
-Framework:     Next.js 14 App Router (src/ directory, @/* imports)
+Framework:     Next.js 16 App Router (src/ directory, @/* imports)
 Database:      Supabase Postgres
 Auth:          Supabase Auth (Google OAuth provider)
-AI:            Gemini 2.5 Flash via @google/generative-ai (FREE tier)
+AI:            NVIDIA Nemotron 3 Ultra via NVIDIA's OpenAI-compatible endpoint
 GBP API:       Google Business Profile API v4 via googleapis
 Deployment:    Vercel
 Styling:       Tailwind CSS + shadcn/ui
@@ -33,7 +33,7 @@ TypeScript:    strict — NO `any` types anywhere
 - Firebase / Firestore — not in this project
 - Prisma — using Supabase client directly
 - NextAuth — using Supabase Auth
-- Claude API / OpenAI — using Gemini only
+- ChatGPT/OpenAI API endpoints — use NVIDIA's OpenAI-compatible endpoint only
 - Express / separate server — Next.js API routes only
 - Redux / Zustand — server components + React state only
 
@@ -63,10 +63,10 @@ supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: '/aut
 
 **These are COMPLETELY DIFFERENT. Flow A never touches GBP tokens. Flow B never touches Supabase Auth.**
 
-### 2. AUTOPILOT GATE — EVERY GEMINI CALL
+### 2. AUTOPILOT GATE — EVERY AI CALL
 
 ```typescript
-// In EVERY API route that calls Gemini:
+// In EVERY API route that calls AI:
 const { data: business } = await supabase
   .from('businesses')
   .select('autopilot_enabled')
@@ -76,7 +76,7 @@ const { data: business } = await supabase
 if (!business?.autopilot_enabled) {
   return Response.json({ error: 'AUTOPILOT_OFF' }, { status: 403 })
 }
-// ONLY THEN call Gemini
+// ONLY THEN call AI
 ```
 
 ### 3. SUPABASE CLIENT RULES
@@ -164,8 +164,8 @@ activity_log      id, business_id, action, details (jsonb), created_at
 ## API ROUTES
 
 ```
-POST /api/gemini/generate-reply      body: { businessId, rating, reviewText, reviewerName }
-POST /api/gemini/generate-post       body: { businessId, service, topics, city }
+POST /api/ai/generate-reply          body: { businessId, rating, reviewText, reviewerName }
+POST /api/ai/generate-post           body: { businessId, service, topics, city }
 GET  /api/gbp/auth-url               query: ?businessId=X
 GET  /api/gbp/callback               query: ?code=X&state=businessId
 POST /api/gbp/publish-reply          body: { businessId, reviewId, replyText }
@@ -231,8 +231,9 @@ NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=          # server/API routes only
 
-# Gemini (free — aistudio.google.com)
-GEMINI_API_KEY=
+# NVIDIA AI (server/API routes only)
+NVIDIA_API_KEY=
+NVIDIA_REASONING_BUDGET=2048        # optional
 
 # Google OAuth for GBP per-business connection
 # (Different from Supabase Auth Google login)
@@ -247,7 +248,7 @@ ENCRYPTION_KEY=
 ```
 
 **Client-safe (NEXT_PUBLIC_*):** SUPABASE_URL, SUPABASE_ANON_KEY, APP_URL
-**Server-only (NEVER in client code):** SERVICE_ROLE_KEY, GEMINI_API_KEY, GOOGLE_CLIENT_SECRET, ENCRYPTION_KEY
+**Server-only (NEVER in client code):** SERVICE_ROLE_KEY, NVIDIA_API_KEY, GOOGLE_CLIENT_SECRET, ENCRYPTION_KEY
 
 ---
 
@@ -299,7 +300,7 @@ Animations:    framer-motion for page transitions and modal enter/exit
 
 ---
 
-## GEMINI PROMPTS
+## AI PROMPTS
 
 ### Review Reply
 ```
@@ -330,7 +331,7 @@ No hashtags. Customer benefit focus. Sound like a trusted local expert.
 ❌ Use Math.random() for any data shown to users
 ❌ Hardcode stats, fake reviews, or placeholder activity
 ❌ Mix the two Google OAuth flows
-❌ Call Gemini without checking autopilot_enabled first
+❌ Call AI without checking autopilot_enabled first
 ❌ Store plaintext GBP refresh tokens
 ❌ Import server secrets in client components
 ❌ Use useEffect for data that belongs in a server component
